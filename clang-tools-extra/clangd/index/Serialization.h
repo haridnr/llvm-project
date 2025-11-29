@@ -48,9 +48,12 @@ struct IndexFileIn {
   std::optional<IncludeGraph> Sources;
   // This contains only the Directory and CommandLine.
   std::optional<tooling::CompileCommand> Cmd;
+
+  // store mapped strings
+  std::vector<std::string> mappedStrings;
 };
 // Parse an index file. The input must be a RIFF or YAML file.
-llvm::Expected<IndexFileIn> readIndexFile(llvm::StringRef, SymbolOrigin);
+llvm::Expected<IndexFileIn> readIndexFile(llvm::StringRef, SymbolOrigin, std::string origPath = "", std::string newPath = "");
 
 // Specifies the contents of an index file to be written.
 struct IndexFileOut {

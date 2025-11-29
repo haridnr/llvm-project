@@ -29,6 +29,10 @@ namespace clang {
 namespace clangd {
 namespace {
 
+static std::string cached_srcPath = "";
+static std::string cached_dstPath = "";
+static std::vector<std::string>* cached_mappedStrings = nullptr;
+
 // IO PRIMITIVES
 // We use little-endian 32 bit ints, sometimes with variable-length encoding.
 //
@@ -275,7 +279,16 @@ void writeLocation(const SymbolLocation &Loc, const StringTableOut &Strings,
 SymbolLocation readLocation(Reader &Data,
                             llvm::ArrayRef<llvm::StringRef> Strings) {
   SymbolLocation Loc;
-  Loc.FileURI = Data.consumeString(Strings).data();
+
+  llvm::StringRef OriginalURI = Data.consumeString(Strings);
+  std::string mutableStr = OriginalURI.str();
+  size_t pos = mutableStr.find(cached_srcPath);
+  if (pos != std::string::npos) {
+      mutableStr.replace(pos, cached_srcPath.length(), cached_dstPath);
+  }
+  cached_mappedStrings->push_back(mutableStr);
+
+  Loc.FileURI = cached_mappedStrings->back().c_str();
   for (auto *Endpoint : {&Loc.Start, &Loc.End}) {
     Endpoint->setLine(Data.consumeVar());
     Endpoint->setColumn(Data.consumeVar());
@@ -287,7 +300,16 @@ IncludeGraphNode readIncludeGraphNode(Reader &Data,
                                       llvm::ArrayRef<llvm::StringRef> Strings) {
   IncludeGraphNode IGN;
   IGN.Flags = static_cast<IncludeGraphNode::SourceFlag>(Data.consume8());
-  IGN.URI = Data.consumeString(Strings);
+
+  llvm::StringRef origURI = Data.consumeString(Strings);
+  std::string mutableStr = origURI.str();
+  size_t pos = mutableStr.find(cached_srcPath);
+  if (pos != std::string::npos) {
+      mutableStr.replace(pos, cached_srcPath.length(), cached_dstPath);
+  }
+  cached_mappedStrings->push_back(mutableStr);
+
+  IGN.URI = cached_mappedStrings->back().c_str();
   llvm::StringRef Digest = Data.consume(IGN.Digest.size());
   std::copy(Digest.bytes_begin(), Digest.bytes_end(), IGN.Digest.begin());
   if (!Data.consumeSize(IGN.DirectIncludes))
@@ -460,7 +482,12 @@ readCompileCommand(Reader CmdReader, llvm::ArrayRef<llvm::StringRef> Strings) {
 constexpr static uint32_t Version = 20;
 
 llvm::Expected<IndexFileIn> readRIFF(llvm::StringRef Data,
-                                     SymbolOrigin Origin) {
+                                     SymbolOrigin Origin,
+                                     std::string srcPath,
+                                     std::string dstPath) {
+
+  cached_srcPath = srcPath;
+  cached_dstPath = dstPath;
   auto RIFF = riff::readFile(Data);
   if (!RIFF)
     return RIFF.takeError();
@@ -488,6 +515,7 @@ llvm::Expected<IndexFileIn> readRIFF(llvm::StringRef Data,
     return Strings.takeError();
 
   IndexFileIn Result;
+  cached_mappedStrings = &Result.mappedStrings;
   if (Chunks.count("srcs")) {
     Reader SrcsReader(Chunks.lookup("srcs"));
     Result.Sources.emplace();
@@ -676,7 +704,7 @@ void writeRIFF(const IndexFileOut &Data, llvm::raw_ostream &OS) {
 
 // Defined in YAMLSerialization.cpp.
 void writeYAML(const IndexFileOut &, llvm::raw_ostream &);
-llvm::Expected<IndexFileIn> readYAML(llvm::StringRef, SymbolOrigin Origin);
+llvm::Expected<IndexFileIn> readYAML(llvm::StringRef, SymbolOrigin Origin, std::string, std::string);
 
 llvm::raw_ostream &operator<<(llvm::raw_ostream &OS, const IndexFileOut &O) {
   switch (O.Format) {
@@ -691,11 +719,13 @@ llvm::raw_ostream &operator<<(llvm::raw_ostream &OS, const IndexFileOut &O) {
 }
 
 llvm::Expected<IndexFileIn> readIndexFile(llvm::StringRef Data,
-                                          SymbolOrigin Origin) {
+                                          SymbolOrigin Origin,
+                                          std::string srcPath,
+                                          std::string dstPath) {
   if (Data.starts_with("RIFF")) {
-    return readRIFF(Data, Origin);
+    return readRIFF(Data, Origin, srcPath, dstPath);
   }
-  if (auto YAMLContents = readYAML(Data, Origin)) {
+  if (auto YAMLContents = readYAML(Data, Origin, srcPath, dstPath)) {
     return std::move(*YAMLContents);
   } else {
     return error("Not a RIFF file and failed to parse as YAML: {0}",

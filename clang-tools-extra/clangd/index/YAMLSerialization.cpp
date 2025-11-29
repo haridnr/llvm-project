@@ -73,6 +73,10 @@ struct YIncludeHeaderWithReferences {
 struct CompileCommandYAML : clang::tooling::CompileCommand {};
 
 } // namespace
+
+static std::string cached_srcPath = "";
+static std::string cached_dstPath = "";
+
 namespace llvm {
 namespace yaml {
 
@@ -150,7 +154,14 @@ struct NormalizedPosition {
 
 struct NormalizedFileURI {
   NormalizedFileURI(IO &) {}
-  NormalizedFileURI(IO &, const char *FileURI) { URI = FileURI; }
+  NormalizedFileURI(IO &, const char *FileURI) {
+    URI = FileURI;
+    std::string oldStr = cached_srcPath;
+    size_t pos = URI.find(cached_srcPath);
+    if (pos != std::string::npos) {
+      URI.replace(pos, oldStr.length(), cached_dstPath);
+    }
+  }
 
   const char *denormalize(IO &IO) {
     assert(IO.getContext() &&
@@ -207,8 +218,15 @@ struct NormalizedIncludeHeaders {
   NormalizedIncludeHeaders(
       IO &, const llvm::SmallVector<IncludeHeader, 1> &IncludeHeaders) {
     for (auto &I : IncludeHeaders) {
-      Headers.emplace_back(I.IncludeHeader, I.References,
-                           I.supportedDirectives());
+        std::string updatedHeader = I.IncludeHeader.str();
+        std::string oldStr = cached_srcPath;
+        size_t pos = updatedHeader.find(cached_srcPath);
+        if (pos != std::string::npos) {
+            updatedHeader.replace(pos, oldStr.length(), cached_dstPath);
+        }
+
+        Headers.emplace_back(updatedHeader, I.References,
+                             I.supportedDirectives());
     }
   }
 
@@ -471,7 +489,12 @@ void writeYAML(const IndexFileOut &O, llvm::raw_ostream &OS) {
 }
 
 llvm::Expected<IndexFileIn> readYAML(llvm::StringRef Data,
-                                     SymbolOrigin Origin) {
+                                     SymbolOrigin Origin,
+                                     std::string srcPath,
+                                     std::string dstPath) {
+
+  cached_srcPath = srcPath;
+  cached_dstPath = dstPath;
   SymbolSlab::Builder Symbols;
   RefSlab::Builder Refs;
   RelationSlab::Builder Relations;
